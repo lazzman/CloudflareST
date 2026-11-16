@@ -165,12 +165,12 @@ IP 地址,已发送,已接收,丢包率,平均延迟,下载速度(MB/s),地区�
 
 ```mermaid
 flowchart TD
-    A[启动程序] --> B[参数解析与校验<br/>-tll 钳制 / -tp 自动端口 / -url / -durl 校验]
+    A[启动程序] --> B[参数解析与校验<br/>-tll 钳制 / TCP、HTTP 的 -tp 自动端口 / -url / -durl 校验]
     B --> C[加载 IP 段数据<br/>-f 文件 / -ip 指定 / 网段=数量采样]
-    C --> D[延迟测速<br/>TCPing（默认）或 HTTPing（-httping）]
+    C --> D[延迟测速<br/>TCPing（默认）、ICMP（-ping）或 HTTPing（-httping）]
     D --> E[过滤平均延迟上下限<br/>-tl / -tll]
     E --> F[过滤丢包率<br/>-tlr]
-    F --> G{开启 -getcolo<br/>且为 TCPing？}
+    F --> G{开启 -getcolo<br/>且为 TCPing 或 ICMP？}
     G -- 是 --> H[并发 HEAD 请求<br/>补齐机场三字码]
     G -- 否 --> I
     H --> I{-dd 禁用下载测速？}
@@ -187,18 +187,25 @@ flowchart TD
 sequenceDiagram
     participant M as 主流程
     participant W as 测速线程池（-n）
-    participant IP as 目标 IP:443
+    participant IP as 目标 IP
     participant U as 延迟测速地址（-url）
     participant D as 下载测速地址（-durl）
 
     M->>W: 加载 IP 段并启动并发测速
     loop 每个 IP（默认 4 次）
-        W->>IP: TCP SYN（TCPing）
-        IP-->>W: SYN/ACK（记录 RTT）
+        alt -ping
+            W->>IP: ICMP Echo（不使用 TCP 端口）
+            IP-->>W: Echo Reply（记录 RTT）
+        else -httping
+            W->>U: HEAD（直连该 IP）
+            U-->>W: 响应头 RTT + 地区码
+        else TCPing（默认）
+            W->>IP: TCP SYN（-tp 端口）
+            IP-->>W: SYN/ACK（记录 RTT）
+        end
     end
-    Note over W,U: HTTPing 模式改为 HEAD -url<br/>并从响应头解析地区码
     W->>W: 过滤：-tl / -tll / -tlr
-    alt 开启 -getcolo（仅 TCPing）
+    alt 开启 -getcolo（TCPing / ICMP）
         W->>U: HEAD（直连该 IP，不计入测速）
         U-->>W: cf-ray → 机场三字码
     end
@@ -222,6 +229,9 @@ sequenceDiagram
 ```bash
 # 仅测试延迟，不下载
 cfst --no-download --max-latency 200
+
+# 仅测试 ICMP 延迟，不下载
+cfst --ping --no-download
 
 # 指定 IP 文件并保存结果
 cfst --ip-file ip.txt --output results.csv
@@ -269,6 +279,7 @@ cfst --fwmark 0x100 --no-download
 | `--ping-count` | `-t` | 每个 IP 的延迟测速次数 |
 | `--ping-interval` | `-pi` | 同一 IP 的请求间隔（毫秒） |
 | `--ping-target` | `-tn` | 达到指定可用 IP 数量后结束延迟测速 |
+| `--ping` | `-ping` | 使用 ICMP Echo 测量延迟，与 `--http-ping` 互斥 |
 | `--http-ping` | `-httping` | 使用 HTTP 测量延迟，默认使用 TCP |
 | `--ping-url` | `-url` | HTTP 延迟测速和地区码查询地址 |
 | `--http-status` | `-httping-code` | 指定一个有效 HTTP 状态码 |
@@ -501,6 +512,38 @@ cfst -ipv6 -qn 500 -tn 50
 
 ****
 
+
+#### \# ICMP Ping
+
+<details>
+<summary><code><strong>「 点击展开 查看内容 」</strong></code></summary>
+
+****
+
+ICMP 模式测量 ICMP Echo RTT，不检查 TCP 端口能不能连上。TCPing 被墙、或 TCP 端口不通、但你仍想比较各 IP 延迟时，可以用它。目标或中间网络过滤 ICMP 时，结果可能表现为丢包，即使 TCP 可用。
+
+> Linux 原始套接字需要 root 或 `CAP_NET_RAW`；普通用户可将 `net.ipv4.ping_group_range` 配置为包含运行用户所属组的范围。
+> macOS 优先尝试原始套接字，失败后尝试非特权 ICMP；Windows 优先尝试原始套接字，不可用时改用系统 ICMP API，后者的延迟精度为毫秒。
+> ICMP 延迟阶段忽略 `-tp` 和 IP 条目中的端口；下载测速仍使用配置的端口。`-intf` 对 ICMP 同样生效。
+> 与 `-httping` 不能同时开。ICMP 延迟阶段不获取地区码，结果默认是 N/A；需要地区码时加 `-getcolo`（指定 `-cfcolo` 会自动打开）。
+
+开发与排查方法见 [ICMP 跨平台测试](docs/icmp-testing.md)。
+
+``` bash
+# 只测 ICMP 延迟，不下载
+cfst -ping -dd
+
+# 先按 ICMP 延迟筛选，再对前 10 个做下载测速（下载仍连接 -tp 端口）
+cfst -ping
+
+# 指定地区：测完后自动向 -url 补地区码再过滤
+cfst -ping -cfcolo HKG,NRT,LAX -dd
+```
+
+</details>
+
+****
+
 #### \# HTTPing
 
 <details>
@@ -508,10 +551,11 @@ cfst -ipv6 -qn 500 -tn 50
 
 ****
 
-目前有两种延迟测速模式，分别为 **TCP 协议、HTTP 协议**。  
-TCP 协议耗时更短、消耗资源更少，超时时间为 1 秒，该协议为默认模式。  
-HTTP 协议适用于快速测试某域名指向某 IP 时是否可以访问，超时时间为 2 秒。  
-同一个 IP，各协议去 Ping 得到的延迟一般为：**ICMP < TCP < HTTP**，越靠右对丢包等网络波动越敏感。
+目前有三种延迟测速模式，分别为 **ICMP 协议、TCP 协议、HTTP 协议**。
+ICMP 协议测量 ICMP Echo RTT，不依赖目标 TCP 端口是否开放，单次等待上限为 1 秒；Windows 系统 API 后备路径以毫秒为精度。
+TCP 协议耗时更短、消耗资源更少，超时时间为 1 秒，该协议为默认模式。
+HTTP 协议适用于快速测试某域名指向某 IP 时是否可以访问，超时时间为 2 秒。
+同一个 IP，各协议测得的延迟通常为：**ICMP < TCP < HTTP**；实际结果会受路由、防火墙策略及系统 API 精度影响，ICMP 也可能被过滤。
 
 > 注意：HTTPing 本质上也算一种**网络扫描**行为，因此如果你在服务器上面运行，需要**降低并发**(`-n`)，否则可能会被一些严格的商家暂停服务。如果你遇到 HTTPing 首次测速可用 IP 数量正常，后续测速越来越少甚至直接为 0，但停一段时间后又恢复了的情况，那么也可能是被 运营商、Cloudflare CDN 认为你在网络扫描而**触发临时限制机制**，因此才会过一会儿就恢复了，建议**降低并发**(`-n`)减少这种情况的发生。
 
@@ -576,7 +620,7 @@ cfst -httping -cfcolo HKG,KHH,NRT,LAX,SEA,SJC,FRA,MAD
 
 # HTTPing 模式下，软件是在延迟测速时通过 HTTP 响应头获得该 IP 的实际地区码并直接过滤
 
-# v2.3.5-mod-3.4 起 TCPing 模式同样可用：会自动启用 [-getcolo]，
+# v2.3.5-mod-3.4 起 TCPing 模式同样可用，ICMP（-ping）与 TCPing 相同：会自动启用 [-getcolo]，
 # 测速结束后对结果逐个发起轻量 HEAD 请求获取地区码（不计入测速结果），再按 -cfcolo 过滤
 # （地区码获取失败的 N/A 结果会被移除；也可以显式指定 -getcolo 开启）
 cfst -cfcolo HKG
@@ -796,6 +840,7 @@ cfst -ip 1.1.1.1,2.2.2.2/24,2606:4700::/32
 > - **单个 IPv6**：`[IPv6地址]:端口`，例如 `[::1]:443`
 > - **IPv6 网段**：`[IPv6网段]:端口`，例如 `[2606:4700::/32]:443`
 > - 不指定端口时使用全局 `-tp` 参数（默认 443）
+> - `-ping` 的 ICMP 延迟阶段不使用此端口；后续下载测速仍使用全局或该条目指定的端口
 
 ****
 
@@ -1062,7 +1107,7 @@ go build -o Releases/cfst_windows_386/cfst.exe -ldflags "-s -w -X main.version=$
 
 ## 开发计划
 
-尚未实现的功能与优化统一记录在 [TODO.md](TODO.md)（如 ICMP Ping、CIDR 默认均匀采样、下载速度中位数-MAD 加权等），欢迎按需取用 / 提 PR。已完成的功能不再列为待办。
+尚未实现的功能与优化统一记录在 [TODO.md](TODO.md)（如 CIDR 均匀采样、下载速度中位数等），欢迎按需取用 / 提 PR。
 
 ****
 

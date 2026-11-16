@@ -205,3 +205,22 @@ func TestFwmarkAliasesAndDefault(t *testing.T) {
 		t.Fatalf("no arguments must reset fwmark: run=%t code=%d fwmark=%#x", run, code, task.Fwmark)
 	}
 }
+
+func TestICMPOptions(t *testing.T) {
+	t.Cleanup(func() {
+		task.ICMPPing = false
+		task.Httping = false
+	})
+	run, code := Parse([]string{"-ping", "--no-download"}, "")
+	if !run || code != 0 || !task.ICMPPing || task.Httping || !task.Disable {
+		t.Fatal("ICMP flag should select ICMP mode")
+	}
+	run, code = Parse([]string{"--ping", "--http-ping"}, "")
+	if run || code != 1 {
+		t.Fatalf("conflicting ping modes should fail: run=%t code=%d", run, code)
+	}
+	run, code = Parse([]string{"--ping", "--colo", "HKG"}, "")
+	if !run || code != 0 || !task.ICMPPing || !task.ForceGetColo {
+		t.Fatal("ICMP with --colo should auto-enable getcolo")
+	}
+}

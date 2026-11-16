@@ -62,12 +62,19 @@ func (o *options) validate(set map[string]bool) error {
 		// -qn 是更具体的数量意图，优先于 -allip
 		utils.Tip("[-qn] 与 [-allip] 同时指定，按 [-qn] 的总测速数量采样。")
 	}
+	if o.ICMPPing && o.Httping {
+		return fmt.Errorf("[-ping] 与 [-httping] 不能同时开启，请只选择一种延迟测速模式。")
+	}
 
-	// TCPing 模式下 -cfcolo 过滤依赖地区码：自动启用 -getcolo，
+	// TCPing / ICMP 模式下 -cfcolo 过滤依赖地区码：自动启用 -getcolo，
 	// 测速结束后对结果发起轻量请求获取地区码并参与过滤
 	if o.HttpingCFColo != "" && !o.Httping && !o.ForceGetColo {
 		o.ForceGetColo = true
-		utils.Tip("TCPing 模式下 [-cfcolo] 过滤需要地区码，已自动启用 [-getcolo]（测速结束后向 [-url] 发起轻量请求获取）。")
+		mode := "TCPing"
+		if o.ICMPPing {
+			mode = "ICMP"
+		}
+		utils.Tip("%s 模式下 [-cfcolo] 过滤需要地区码，已自动启用 [-getcolo]（测速结束后向 [-url] 发起轻量请求获取）。", mode)
 	}
 
 	// -httping 模式下未显式指定 -tp 时，按测速地址协议自动选择端口（http→80、https→443）
@@ -133,6 +140,7 @@ func (o options) apply() {
 	task.TCPPort = o.TCPPort
 	task.URL = o.URL
 	task.DURL = o.DURL
+	task.ICMPPing = o.ICMPPing
 	task.Httping = o.Httping
 	task.HttpingStatusCode = o.HttpingStatusCode
 	task.HttpingCFColo = o.HttpingCFColo

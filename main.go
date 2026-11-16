@@ -76,7 +76,7 @@ func run() int {
 	ping := task.NewPing()
 	close(ready) // IP 输入校验完成后再修改终端模式，避免错误退出时无法恢复。
 	pingData := ping.Run().FilterDelay().FilterLossRate()
-	// 强制获取机场三字码（-getcolo，仅 TCPing 模式生效；TCPing 默认不产生 HTTP 请求，地区码为空）
+	// 强制获取机场三字码（-getcolo 在 TCPing / ICMP 模式下生效；这两种模式默认不产生 HTTP 请求，地区码为空）
 	pingData = task.TestGetColo(pingData)
 	// 开始下载测速
 	speedData := task.TestDownloadSpeed(pingData)

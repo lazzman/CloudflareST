@@ -53,6 +53,7 @@ var sections = []struct {
 		{"t", "ping-count", "default"},
 		{"pi", "ping-interval", "200"},
 		{"tn", "ping-target", "300"},
+		{"ping", "ping", ""},
 		{"httping", "http-ping", ""},
 		{"url", "ping-url", "default"},
 		{"httping-code", "http-status", "200"},
@@ -88,6 +89,7 @@ var sections = []struct {
 
 var examples = []struct{ label, command string }{
 	{"仅测试延迟，不下载", "cfst --no-download --max-latency 200"},
+	{"仅测试 ICMP 延迟，不下载", "cfst --ping --no-download"},
 	{"指定 IP 文件并保存结果", "cfst --ip-file ip.txt --output results.csv"},
 	{"筛选下载速度至少为 5 MB/s 的 IP", "cfst --max-latency 200 --min-speed 5 --download-count 10"},
 }

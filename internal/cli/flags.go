@@ -38,6 +38,7 @@ type options struct {
 	TCPPort           int
 	URL               string
 	DURL              string
+	ICMPPing          bool
 	Httping           bool
 	HttpingStatusCode int
 	HttpingCFColo     string
@@ -76,17 +77,18 @@ func newFlags(o *options) *flag.FlagSet {
 	fs.BoolVar(&o.useIPv6, "ipv6", false, "使用自带的 ipv6.txt 数据文件；等效于 [-f ipv6.txt]（与 [-ip] 同时指定时合并）")
 	fs.StringVar(&o.URL, "url", task.DefaultURL, "指定延迟测速地址；HTTPing 延迟测速与 [-getcolo] 获取地区码时使用的地址（需 CF 托管域名），\n默认地址由 CF 边缘直接应答、响应快，适合高频小请求，建议自建；\n需以 http:// 或 https:// 协议前缀开头；下载测速地址已分离，请使用 [-durl]")
 	fs.StringVar(&o.DURL, "durl", task.DefaultDownloadURL, "指定下载测速地址；需为 CF 托管的可直接下载大文件（默认 Parallels 官方 200.9MB 安装包，\n商业公司稳定、带宽充足）；需以 http:// 或 https:// 协议前缀开头")
-	fs.IntVar(&o.TCPPort, "tp", 443, "指定测速端口；延迟测速/下载测速时使用的端口；(默认 443 端口)\n-httping 模式下若未显式指定 -tp，会按测速地址协议自动选择（http → 80、https → 443）")
+	fs.IntVar(&o.TCPPort, "tp", 443, "指定测速端口；TCPing/HTTPing 延迟测速与下载测速使用此端口，ICMP 延迟测速忽略；(默认 443 端口)\n-httping 模式下若未显式指定 -tp，会按测速地址协议自动选择（http → 80、https → 443）")
 	fs.IntVar(&o.Routines, "n", 200, "延迟测速线程；越多延迟测速越快，性能弱的设备 (如路由器) 请勿太高；(默认 200 无上限)")
 	fs.IntVar(&o.PingTimes, "t", 4, "延迟测速次数；单个 IP 延迟测速的次数；(默认 4 次)")
 	fs.IntVar(&o.TargetNum, "tn", 0, "延迟测速可用数量；当可用IP数量达到此值时提前结束延迟测速，0 表示不限制；(默认 0 不限制)")
 	fs.IntVar(&o.TestCount, "dn", 10, "下载测速数量；延迟测速并排序后，从最低延迟起下载测速的数量；(默认 10 个)")
 	fs.IntVar(&o.downloadTime, "dt", 10, "下载测速时间；单个 IP 下载测速最长时间，不能太短；(默认 10 秒)")
-	fs.BoolVar(&o.Httping, "httping", false, "切换测速模式；延迟测速模式改为 HTTP 协议，所用测试地址为 [-url] 参数；(默认 TCPing)")
+	fs.BoolVar(&o.ICMPPing, "ping", false, "切换测速模式；延迟测速改为 ICMP Echo，测量真实网络 RTT，不依赖 TCP 端口是否开放\n（适合 TCPing 被墙或目标端口不通、但仍想比较延迟的场景）；与 [-httping] 互斥\nICMP 延迟测速忽略 [-tp] 和 IP 条目中的端口；启用下载测速时仍按该端口连接；[-intf] 同样生效\nLinux 可用 root / CAP_NET_RAW，或配置 net.ipv4.ping_group_range 允许运行用户使用 ping socket\nmacOS 在原始套接字不可用时尝试非特权 ICMP；Windows 原始套接字不可用时改用系统 API（毫秒精度）；(默认 TCPing)")
+	fs.BoolVar(&o.Httping, "httping", false, "切换测速模式；延迟测速模式改为 HTTP 协议，所用测试地址为 [-url] 参数；与 [-ping] 互斥；(默认 TCPing)")
 	fs.IntVar(&o.HttpingStatusCode, "httping-code", 0, "有效状态代码；HTTPing 延迟测速时网页返回的有效 HTTP 状态码，仅限一个；(默认 200 301 302)")
-	fs.StringVar(&o.HttpingCFColo, "cfcolo", "", "匹配指定地区；IATA 机场地区码或国家/城市码，英文逗号分隔，大小写均可；(默认 所有地区)\nHTTPing 模式在延迟测速时直接过滤；TCPing 模式会自动启用 [-getcolo] 获取地区码后过滤\n（地区码获取失败的 N/A 结果会被移除）")
+	fs.StringVar(&o.HttpingCFColo, "cfcolo", "", "匹配指定地区；IATA 机场地区码或国家/城市码，英文逗号分隔，大小写均可；(默认 所有地区)\nHTTPing 模式在延迟测速时直接过滤；TCPing / ICMP 模式会自动启用 [-getcolo] 获取地区码后过滤\n（地区码获取失败的 N/A 结果会被移除）")
 	fs.BoolVar(&o.Disable, "dd", false, "禁用下载测速；禁用后测速结果会按延迟排序 (默认按下载速度排序)；(默认 启用)")
-	fs.BoolVar(&o.ForceGetColo, "getcolo", false, "强制获取机场三字码；TCPing 模式下结果默认显示 N/A，开启后会对测速结果\n逐个发起轻量 HEAD 请求（不计入测速结果）补齐地区码，搭配 [-dd] 使用效果最佳；\n获取的地区码会参与 [-cfcolo] 过滤（指定 [-cfcolo] 时无需手动开启本参数）；\nHTTPing 模式无需开启（本身已获取）；(默认 关闭)")
+	fs.BoolVar(&o.ForceGetColo, "getcolo", false, "强制获取机场三字码；TCPing / ICMP 模式下结果默认显示 N/A，开启后会对测速结果\n逐个发起轻量 HEAD 请求（不计入测速结果）补齐地区码，搭配 [-dd] 使用效果最佳；\n获取的地区码会参与 [-cfcolo] 过滤（指定 [-cfcolo] 时无需手动开启本参数）；\nHTTPing 模式无需开启（本身已获取）；(默认 关闭)")
 	fs.BoolVar(&o.TestAll, "allip", false, "测速全部的IP；对 IP 段中的每个 IP (仅支持 IPv4) 进行测速；(默认 每个 /24 段随机测速一个 IP)\n（指定了「网段=数量」的条目不受此参数影响，会按指定数量采样）")
 	fs.IntVar(&o.TotalNum, "qn", 0, "总测速 IP 数量；从 IP 段中按此总量尽量均匀采样生成待测 IP（IPv4/IPv6 均支持），\n数量在各 IP 段间平均分配（受段大小钳制），超过地址总数时测全部；\n指定了「网段=数量」的条目不受影响；与 [-allip] 同时指定时本参数优先；\n搭配 [-tn] 提前结束延迟测速效率更高，例如：cfst -qn 2000 -tn 300；(默认 0 按默认规则生成)")
 	fs.IntVar(&o.pingInterval, "pi", 0, "每次 ping 间隔；单个 IP 每次延迟测速之间的间隔时间（毫秒），0 表示不间隔；若测速后 IP 不可用可尝试设置 100-200；(默认 0)")
